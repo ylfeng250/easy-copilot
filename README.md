@@ -93,7 +93,7 @@ npm run build
 
 | 平台 | 域名 | 主选择器 | 备用选择器 |
 |------|------|----------|------------|
-| ChatGPT | chatgpt.com | `[data-message-role='user']` | `div[data-message-author-role='user']` |
+| ChatGPT | chatgpt.com | `[data-user-message-bubble='true']` | `[data-message-role='user']`、`div[data-message-author-role='user']` |
 | Gemini | gemini.google.com | `user-query` | — |
 | Claude | claude.ai | `[data-testid='user-message']` | `div.font-user-message` |
 | DeepSeek | chat.deepseek.com | `.fbb737a4` | — |

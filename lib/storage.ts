@@ -30,7 +30,10 @@ export const defaultConfigs: SiteConfig[] = cloneConfigs(aiNavConfig.configs)
 
 /** 历史版本里用过的默认选择器：命中说明用户没改过，可以安全替换 */
 const LEGACY_SELECTORS: Record<string, string[]> = {
-  "chatgpt.com": ["div[data-message-author-role='user']"],
+  "chatgpt.com": [
+    "[data-message-role='user']",
+    "div[data-message-author-role='user']"
+  ],
   "claude.ai": [
     "[data-is-streaming] .font-user-message, div.font-user-message",
     "div.font-user-message"
@@ -116,11 +119,17 @@ export async function getConfigForDomain(
 }
 
 /** 依次尝试主选择器和备选选择器，返回第一个能匹配到元素的 */
-export function resolveSelector(cfg: SiteConfig): string {
+export function resolveSelector(
+  cfg: SiteConfig,
+  predicate?: (el: Element) => boolean
+): string {
   const candidates = [cfg.selector, ...(cfg.fallbacks || [])]
   for (const sel of candidates) {
     try {
-      if (document.querySelectorAll(sel).length > 0) return sel
+      const nodes = document.querySelectorAll(sel)
+      if (predicate ? Array.from(nodes).some(predicate) : nodes.length > 0) {
+        return sel
+      }
     } catch {
       // 非法选择器忽略
     }

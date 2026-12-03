@@ -1,10 +1,13 @@
 {
-  "version": 2,
+  "version": 3,
   "configs": [
     {
       "domain": "chatgpt.com",
-      "selector": "[data-message-role='user']",
-      "fallbacks": ["div[data-message-author-role='user']"],
+      "selector": "[data-user-message-bubble='true']",
+      "fallbacks": [
+        "[data-message-role='user']",
+        "div[data-message-author-role='user']"
+      ],
       "enabled": true
     },
     {

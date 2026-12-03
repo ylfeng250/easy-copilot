@@ -1,6 +1,6 @@
 # Chrome 应用商店上架素材
 
-包：`build/chrome-mv3-prod.zip`（v0.0.5）
+包：`build/chrome-mv3-prod.zip`（v0.0.6）
 商店 ID：`difiaehpalfomngojndijhfjbdamaobo`
 
 ## 图片清单
@@ -49,6 +49,14 @@ Easy Copilot 会在页面右侧生成一条提问时间线：每一次你发出�
 https://github.com/ylfeng250/easy-copilot
 ```
 
+## 更新说明（0.0.6）
+
+```
+· 更新 ChatGPT 默认匹配规则为 [data-user-message-bubble='true']，适配最新页面结构，老版本未自定义的规则会自动平滑升级
+· 修复 ChatGPT 刷新或切换新对话时，右侧导航栏残留并累加历史对话锚点的问题
+· 优化 SPA 页面切对话时的锚点同步与可见性判断，自动过滤隐藏缓存节点并重置状态
+```
+
 ## 更新说明（0.0.5）
 
 ```
@@ -72,7 +80,7 @@ https://github.com/ylfeng250/easy-copilot
 
 ## 发布前检查
 
-- [ ] `build/chrome-mv3-prod.zip` 为最新（v0.0.5，含本次 UI 与规则改动）
+- [ ] `build/chrome-mv3-prod.zip` 为最新（v0.0.6，含本次 ChatGPT 规则与切对话修复）
 - [ ] 商店图标、3 张截图、宣传图已上传
 - [ ] 详细说明与更新说明已粘贴
 - [ ] 隐私权政策：可指向仓库 README 或官网（说明仅本地存储）

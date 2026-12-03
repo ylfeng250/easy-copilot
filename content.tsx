@@ -28,12 +28,115 @@ const ROW_PITCH = 30 // 行高 20 + 间距 10，和 DeepSeek 原生一致
 const CARD_PAD_Y = 15
 const HIGHLIGHT = "0 0 0 2px rgba(57, 100, 254, 0.5)"
 
-function debounce<T extends (...args: any[]) => void>(fn: T, ms: number): T {
-  let timer: ReturnType<typeof setTimeout>
-  return ((...args: any[]) => {
-    clearTimeout(timer)
-    timer = setTimeout(() => fn(...args), ms)
-  }) as unknown as T
+function debounce<T extends (...args: any[]) => void>(
+  fn: T,
+  ms: number,
+  maxWait?: number
+): T & { cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let maxTimer: ReturnType<typeof setTimeout> | null = null
+  let lastArgs: any[] | null = null
+
+  const flush = () => {
+    if (timer) clearTimeout(timer)
+    if (maxTimer) clearTimeout(maxTimer)
+    timer = null
+    maxTimer = null
+    if (lastArgs) {
+      const args = lastArgs
+      lastArgs = null
+      fn(...args)
+    }
+  }
+
+  const debounced = ((...args: any[]) => {
+    lastArgs = args
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(flush, ms)
+    if (maxWait && !maxTimer) {
+      maxTimer = setTimeout(flush, maxWait)
+    }
+  }) as T & { cancel: () => void }
+
+  debounced.cancel = () => {
+    if (timer) clearTimeout(timer)
+    if (maxTimer) clearTimeout(maxTimer)
+    timer = null
+    maxTimer = null
+    lastArgs = null
+  }
+
+  return debounced
+}
+
+type CheckVisibilityElement = Element & {
+  checkVisibility?: (options?: {
+    contentVisibilityAuto?: boolean
+    opacityProperty?: boolean
+    visibilityProperty?: boolean
+  }) => boolean
+}
+
+/** 判断元素在页面中是否实际可见（排除 ChatGPT 等 SPA 缓存在 DOM 中但被隐藏的历史对话） */
+function isElementVisible(el: Element): boolean {
+  if (!el.isConnected) return false
+  const style = getComputedStyle(el)
+  if (
+    style.display === "none" ||
+    style.visibility === "hidden" ||
+    style.visibility === "collapse" ||
+    style.getPropertyValue("content-visibility") === "hidden"
+  ) {
+    return false
+  }
+  if (style.display === "contents") {
+    if (el.children.length > 0) {
+      return Array.from(el.children).some((child) => isElementVisible(child))
+    }
+  } else {
+    const check = (el as CheckVisibilityElement).checkVisibility
+    if (typeof check === "function") {
+      return check.call(el, { visibilityProperty: true })
+    }
+  }
+
+  let cur: Element | null = el.parentElement
+  while (cur) {
+    if (cur.hasAttribute("hidden")) return false
+    const cs = getComputedStyle(cur)
+    if (
+      cs.display === "none" ||
+      cs.visibility === "hidden" ||
+      cs.visibility === "collapse" ||
+      cs.getPropertyValue("content-visibility") === "hidden"
+    ) {
+      return false
+    }
+    cur = cur.parentElement
+  }
+  return true
+}
+
+/** 查询当前可见的匹配元素，并去除嵌套重复命中 */
+function queryVisibleElements(selector: string): Element[] {
+  if (!selector) return []
+  try {
+    const matched = Array.from(document.querySelectorAll(selector)).filter(
+      isElementVisible
+    )
+    if (matched.length <= 1) return matched
+    const set = new Set<Element>(matched)
+    return matched.filter((el) => {
+      let parent = el.parentElement
+      while (parent) {
+        if (set.has(parent)) return false
+        parent = parent.parentElement
+      }
+      return true
+    })
+  } catch {
+    return []
+  }
 }
 
 function extractText(el: Element, maxLen = 400): string {
@@ -148,6 +251,7 @@ function Sidebar() {
   const [showCard, setShowCard] = useState(false)
   const [detailIndex, setDetailIndex] = useState<number | null>(null)
   const selectorRef = useRef("")
+  const overrideSelectorRef = useRef<string | null>(null)
   const configRef = useRef<SiteConfig | null>(null)
   const observerRef = useRef<MutationObserver | null>(null)
   const openTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -156,38 +260,56 @@ function Sidebar() {
   const theme = useHostTheme()
 
   const scanDOM = useCallback(() => {
-    if (!selectorRef.current) return
-    try {
-      let elements = document.querySelectorAll(selectorRef.current)
+    const activeSelector =
+      overrideSelectorRef.current ??
+      (configRef.current
+        ? resolveSelector(configRef.current, isElementVisible)
+        : selectorRef.current)
 
-      // 选择器失效时（站点改版 / 内容后加载）自动切换到备选选择器
-      if (elements.length === 0 && configRef.current) {
-        const next = resolveSelector(configRef.current)
-        if (next !== selectorRef.current) {
-          selectorRef.current = next
-          elements = document.querySelectorAll(next)
-        }
+    if (!activeSelector) return
+    selectorRef.current = activeSelector
+
+    const elements = queryVisibleElements(activeSelector)
+    const newItems: NavItem[] = []
+    elements.forEach((el) => {
+      const text = extractText(el)
+      if (text) {
+        const index = newItems.length
+        newItems.push({
+          id: `ec-nav-${index}`,
+          text,
+          element: el,
+          index
+        })
       }
+    })
 
-      const newItems: NavItem[] = []
-      elements.forEach((el, i) => {
-        const text = extractText(el)
-        if (text) {
-          newItems.push({
-            id: `ec-nav-${i}`,
-            text,
-            element: el,
-            index: i
-          })
-        }
-      })
-      setItems(newItems)
-    } catch {
-      // 选择器无效时忽略
-    }
+    setItems((prev) => {
+      if (
+        prev.length === newItems.length &&
+        prev.every(
+          (item, idx) =>
+            item.element === newItems[idx].element &&
+            item.text === newItems[idx].text
+        )
+      ) {
+        return prev
+      }
+      return newItems
+    })
   }, [])
 
   const suppress = useMemo(() => debounce(suppressNativeRail, 400), [])
+
+  useEffect(() => {
+    if (items.length === 0) {
+      setActiveId(null)
+      setShowCard(false)
+      setDetailIndex(null)
+    } else if (detailIndex !== null && detailIndex >= items.length) {
+      setDetailIndex(null)
+    }
+  }, [items.length, detailIndex])
 
   useEffect(() => {
     const init = async () => {
@@ -195,7 +317,7 @@ function Sidebar() {
       const cfg = await getConfigForDomain(domain)
       if (cfg) {
         configRef.current = cfg
-        selectorRef.current = resolveSelector(cfg)
+        selectorRef.current = resolveSelector(cfg, isElementVisible)
         setSelectorReady(true)
       }
     }
@@ -204,20 +326,90 @@ function Sidebar() {
 
   useEffect(() => {
     if (!selectorReady) return
-    const debouncedScan = debounce(() => {
+    const debouncedScan = debounce(
+      () => {
+        scanDOM()
+        suppress()
+      },
+      300,
+      1000
+    )
+
+    let lastUrl = window.location.href
+    const routeTimers: ReturnType<typeof setTimeout>[] = []
+
+    const clearRouteTimers = () => {
+      while (routeTimers.length > 0) {
+        clearTimeout(routeTimers.pop()!)
+      }
+    }
+
+    const handleRouteChange = () => {
+      const nextUrl = window.location.href
+      if (nextUrl === lastUrl) return
+      lastUrl = nextUrl
+
+      // 切换对话时先清空旧对话状态，避免残留上一对话的锚点与浮层
+      overrideSelectorRef.current = null
+      if (configRef.current) {
+        selectorRef.current = configRef.current.selector
+      }
+      setItems([])
+      setActiveId(null)
+      setShowCard(false)
+      setDetailIndex(null)
+
+      clearRouteTimers()
       scanDOM()
       suppress()
-    }, 300)
+      // SPA 切对话时新内容渲染或旧容器隐藏可能异步完成，补扫几次确保同步
+      for (const delay of [150, 500, 1200]) {
+        routeTimers.push(
+          setTimeout(() => {
+            scanDOM()
+            suppress()
+          }, delay)
+        )
+      }
+    }
+
     scanDOM()
     suppress()
 
-    observerRef.current = new MutationObserver(debouncedScan)
+    observerRef.current = new MutationObserver(() => {
+      if (window.location.href !== lastUrl) {
+        handleRouteChange()
+        return
+      }
+      debouncedScan()
+    })
     observerRef.current.observe(document.body, {
       childList: true,
-      subtree: true
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style", "hidden", "class"]
     })
 
-    return () => observerRef.current?.disconnect()
+    window.addEventListener("popstate", handleRouteChange)
+    window.addEventListener("hashchange", handleRouteChange)
+    const nav = (
+      window as Window & {
+        navigation?: EventTarget
+      }
+    ).navigation
+    nav?.addEventListener?.("currententrychange", handleRouteChange)
+    const urlCheckTimer = setInterval(handleRouteChange, 500)
+
+    return () => {
+      observerRef.current?.disconnect()
+      debouncedScan.cancel()
+      suppress.cancel()
+      clearRouteTimers()
+      clearInterval(urlCheckTimer)
+      window.removeEventListener("popstate", handleRouteChange)
+      window.removeEventListener("hashchange", handleRouteChange)
+      nav?.removeEventListener?.("currententrychange", handleRouteChange)
+    }
   }, [selectorReady, scanDOM, suppress])
 
   // 根据滚动位置实时更新当前所在的提问（和原生导航一致）
@@ -230,6 +422,7 @@ function Sidebar() {
       const probe = window.innerHeight / 2
       let current = items[0].id
       for (const item of items) {
+        if (!item.element.isConnected) continue
         if (item.element.getBoundingClientRect().top <= probe) current = item.id
       }
       setActiveId(current)
@@ -257,17 +450,22 @@ function Sidebar() {
   useEffect(() => {
     const handler = (msg: any) => {
       if (msg.type === "config-updated") {
+        overrideSelectorRef.current = null
         selectorRef.current = msg.selector || ""
         getConfigForDomain(window.location.hostname).then((cfg) => {
           configRef.current = cfg ?? null
-          if (cfg) selectorRef.current = msg.selector || resolveSelector(cfg)
+          if (cfg) {
+            selectorRef.current =
+              msg.selector || resolveSelector(cfg, isElementVisible)
+          }
           setSelectorReady(!!cfg)
           scanDOM()
         })
         scanDOM()
       }
       if (msg.type === "test-selector") {
-        selectorRef.current = msg.selector
+        overrideSelectorRef.current = msg.selector || ""
+        selectorRef.current = msg.selector || ""
         scanDOM()
       }
     }
